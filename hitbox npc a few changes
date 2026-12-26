@@ -29,6 +29,32 @@ local H_CORRUPTION=false; local H_SHADOW_CLONE=false; local H_BLOOD_TRAIL=false;
 local H_VOID_CAGE=false; local H_PHANTOM_STEP=false; local H_FOG=false; local H_RED_RAIN=false
 local H_GROUND_CRACK=false; local H_FLICKER=false; local H_SHATTER=false
 
+local CIVILIAN_CHECK=true -- on by default: hitbox never expands onto civilians/hostages
+local ESP_NAME_ON=false -- ESP nametags, off by default
+
+-- Name patterns that mark an NPC as a civilian/hostage rather than an enemy.
+-- Matched case-insensitively against Model.Name and Humanoid.DisplayName.
+local CIVILIAN_NAME_PATTERNS={
+	"civilian","hostage","bystander","pedestrian","victim","innocent","witness","teller","clerk"
+}
+local function isCivilianNPC(char)
+	if not char then return false end
+	local hum=char:FindFirstChildOfClass("Humanoid")
+	local nameLower=string.lower(char.Name)
+	local dispLower=hum and string.lower(hum.DisplayName or "") or ""
+	for _,pat in ipairs(CIVILIAN_NAME_PATTERNS) do
+		if string.find(nameLower,pat,1,true) or string.find(dispLower,pat,1,true) then return true end
+	end
+	-- also check a Civilian/Hostage BoolValue or tag some games use
+	if char:FindFirstChild("Civilian") or char:FindFirstChild("Hostage") then return true end
+	local ok,hasTag=pcall(function()
+		return game:GetService("CollectionService"):HasTag(char,"Civilian")
+			or game:GetService("CollectionService"):HasTag(char,"Hostage")
+	end)
+	if ok and hasTag then return true end
+	return false
+end
+
 local headSize=4; local bodySize=7; local transparency=0.55
 local currentColor=Color3.fromRGB(0,140,255) -- hitbox color default BLUE too
 local maxDistance=300
@@ -37,6 +63,7 @@ local ModifiedParts={}; local KnownNPCs={}; local KnownPlayers={}; local ActiveH
 local PlayerHighlights={}; local FloatNumBillboards={}; local WatcherParts={}; local SoulLeechParts={}
 local VoidCageParts={}; local ShadowClones={}; local FogParts={}; local MarkBillboards={}
 local GroundCrackParts={}; local CorruptionParts={}
+local EspNameTags={}; local PEspNameTags={}
 
 local lastSoundTime=0; local SOUND_COOLDOWN=2.6; local pulseTime=0; local deadSignalCooldown=0
 local lastBloodTrail=0; local lastRedRain=0; local lastPhantom=0; local flickerTime=0
@@ -188,6 +215,7 @@ local function clearPESP() for _,h in pairs(PlayerHighlights) do if h and h.Pare
 local function applyHitbox(char,isPlr,uH,uB,hSz,bSz,tr,mel,threat,hpCol)
 	local dist=getDist(char); if dist>maxDistance then return end
 	local hum=char:FindFirstChildOfClass("Humanoid"); if not hum or hum.Health<=0 then return end
+	if not isPlr and CIVILIAN_CHECK and isCivilianNPC(char) then return end
 	local fc=currentColor
 	if hpCol and isPlr then fc=getHPColor(hum)
 	elseif threat then
@@ -216,6 +244,24 @@ local function applyHitbox(char,isPlr,uH,uB,hSz,bSz,tr,mel,threat,hpCol)
 	if INDICATOR and dist<=25 then playAggro() end
 end
 
+local function nameTagFor(char,store,labelText,color)
+	local head=char:FindFirstChild("Head")
+	if not head then return end
+	local bg=store[char]
+	if not bg or not bg.Parent then
+		bg=Instance.new("BillboardGui"); bg.Size=UDim2.new(0,120,0,18); bg.StudsOffset=Vector3.new(0,1.1,0)
+		bg.AlwaysOnTop=true; bg.Adornee=head; bg.Parent=head
+		local lb=Instance.new("TextLabel"); lb.Size=UDim2.new(1,0,1,0); lb.BackgroundTransparency=1
+		lb.Font=Enum.Font.GothamBold; lb.TextSize=13; lb.TextStrokeTransparency=0.4
+		lb.Name="NameLbl"; lb.Parent=bg
+		store[char]=bg
+	end
+	local lb=bg:FindFirstChild("NameLbl")
+	if lb then lb.Text=labelText; lb.TextColor3=color end
+end
+local function clearEspNameTags() for _,bg in pairs(EspNameTags) do if bg and bg.Parent then bg:Destroy() end end; EspNameTags={} end
+local function clearPEspNameTags() for _,bg in pairs(PEspNameTags) do if bg and bg.Parent then bg:Destroy() end end; PEspNameTags={} end
+
 local function applyESP(char)
 	if not isNPC(char) then return end
 	local dist=getDist(char); if dist>maxDistance then return end
@@ -225,6 +271,11 @@ local function applyESP(char)
 	h.FillColor=ESP_COLOR
 	if ESP_STYLE=="Faint" then h.FillTransparency=0.7; h.OutlineTransparency=0.3 else h.FillTransparency=0.4; h.OutlineTransparency=0 end
 	h.Enabled=true
+	if ESP_NAME_ON then
+		local civ=isCivilianNPC(char)
+		local label=civ and ("CIVILIAN: "..char.Name) or ("NPC: "..char.Name)
+		nameTagFor(char,EspNameTags,label,civ and Color3.fromRGB(255,210,60) or ESP_COLOR)
+	end
 end
 local function applyPESP(plr)
 	if plr==lp or not plr.Character then return end
@@ -238,6 +289,9 @@ local function applyPESP(plr)
 	h.FillColor=hc; h.OutlineColor=hc
 	if ESP_STYLE=="Faint" then h.FillTransparency=0.7; h.OutlineTransparency=0.3 else h.FillTransparency=0.4; h.OutlineTransparency=0 end
 	h.Enabled=true
+	if ESP_NAME_ON then
+		nameTagFor(plr.Character,PEspNameTags,plr.DisplayName.." (@"..plr.Name..")",hc)
+	end
 end
 
 -- ===================== HORROR SYSTEMS =====================
@@ -516,6 +570,132 @@ Players.PlayerRemoving:Connect(function(plr)
 	local h=PlayerHighlights[plr]; if h then h:Destroy(); PlayerHighlights[plr]=nil end
 end)
 
+-- ===================== AIMBOT (NPC + Player, own namespace) =====================
+local AIMBOT_NPC_ON=false; local AIMBOT_PLAYER_ON=false
+local AIMBOT_NPC_PART="Head"; local AIMBOT_PLAYER_PART="Head"
+local AIMBOT_NPC_TEAM_CHECK=true -- NPCs have no friends, team check only
+local AIMBOT_PLAYER_TEAM_CHECK=true; local AIMBOT_PLAYER_FRIEND_CHECK=true
+local AIMBOT_NPC_WALL_CHECK=true; local AIMBOT_PLAYER_WALL_CHECK=true
+local AIMBOT_SHOW_FOV=true; local AIMBOT_FOV=150; local AIMBOT_MAX_DIST=400
+local AIMBOT_SMOOTH=true; local AIMBOT_SMOOTH_SPEED=0.35
+local AIM_COL_GRAY=Color3.fromRGB(120,120,120); local AIM_COL_GREEN=Color3.fromRGB(0,220,80)
+
+-- FOV circle GUI, built once at module scope so the UI page toggles existing instances
+local aimGui=Instance.new("ScreenGui")
+aimGui.Name="RichardAimGui"; aimGui.ResetOnSpawn=false; aimGui.Parent=pg
+local aimFovCircle=Instance.new("Frame")
+aimFovCircle.Size=UDim2.new(0,AIMBOT_FOV*2,0,AIMBOT_FOV*2)
+aimFovCircle.Position=UDim2.new(0.5,-AIMBOT_FOV,0.5,-AIMBOT_FOV)
+aimFovCircle.BackgroundTransparency=1; aimFovCircle.BorderSizePixel=0
+aimFovCircle.Visible=true; aimFovCircle.ZIndex=15; aimFovCircle.Parent=aimGui
+Instance.new("UICorner",aimFovCircle).CornerRadius=UDim.new(1,0)
+local aimFovStroke=Instance.new("UIStroke")
+aimFovStroke.Color=AIM_COL_GRAY; aimFovStroke.Thickness=1.5; aimFovStroke.Parent=aimFovCircle
+local function updateAimFovCircle()
+	aimFovCircle.Size=UDim2.new(0,AIMBOT_FOV*2,0,AIMBOT_FOV*2)
+	aimFovCircle.Position=UDim2.new(0.5,-AIMBOT_FOV,0.5,-AIMBOT_FOV)
+end
+
+local function aimGetPart(char,part)
+	local hum=char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health<=0 then return nil end
+	if getDist(char)>AIMBOT_MAX_DIST then return nil end
+	if part=="Head" then
+		return char:FindFirstChild("Head")
+	else
+		return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
+	end
+end
+local function aimScreenDist(targetPart)
+	local cam=workspace.CurrentCamera
+	local sc=Vector2.new(cam.ViewportSize.X/2,cam.ViewportSize.Y/2)
+	local sp,on=cam:WorldToViewportPoint(targetPart.Position)
+	if not on then return nil end
+	local sd=(Vector2.new(sp.X,sp.Y)-sc).Magnitude
+	if sd>AIMBOT_FOV then return nil end
+	return sd
+end
+local function aimHasLineOfSight(char,targetPart)
+	local cam=workspace.CurrentCamera
+	local origin=cam.CFrame.Position
+	local dir=targetPart.Position-origin
+	local params=RaycastParams.new()
+	params.FilterType=Enum.RaycastFilterType.Exclude
+	local ignore={lp.Character,char}
+	for _,p in pairs(char:GetDescendants()) do table.insert(ignore,p) end
+	params.FilterDescendantsInstances=ignore
+	local result=workspace:Raycast(origin,dir,params)
+	return result==nil -- nothing hit between camera and target = clear line of sight
+end
+local function aimGetBestTarget()
+	local best=nil; local bestDist=math.huge
+	if AIMBOT_NPC_ON then
+		for char in pairs(KnownNPCs) do
+			if char and char.Parent then
+				if not (AIMBOT_NPC_TEAM_CHECK and lp.Team and char:FindFirstChild("Team") and char.Team.Value==lp.Team) then
+					local part=aimGetPart(char,AIMBOT_NPC_PART)
+					if part then
+						local sd=aimScreenDist(part)
+						if sd and sd<bestDist then
+							if (not AIMBOT_NPC_WALL_CHECK) or aimHasLineOfSight(char,part) then
+								best=part; bestDist=sd
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	if AIMBOT_PLAYER_ON then
+		for plr in pairs(KnownPlayers) do
+			if plr and plr.Character then
+				local skip=false
+				if AIMBOT_PLAYER_TEAM_CHECK and lp.Team and plr.Team and lp.Team==plr.Team then skip=true end
+				if AIMBOT_PLAYER_FRIEND_CHECK and isFriend(plr) then skip=true end
+				if not skip then
+					local part=aimGetPart(plr.Character,AIMBOT_PLAYER_PART)
+					if part then
+						local sd=aimScreenDist(part)
+						if sd and sd<bestDist then
+							if (not AIMBOT_PLAYER_WALL_CHECK) or aimHasLineOfSight(plr.Character,part) then
+								best=part; bestDist=sd
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function aimLoop(dt)
+	local active=AIMBOT_NPC_ON or AIMBOT_PLAYER_ON
+	aimFovCircle.Visible=AIMBOT_SHOW_FOV and active
+
+	if not active then return end
+	local target=aimGetBestTarget()
+	local hasTarget=target~=nil
+	local col=hasTarget and AIM_COL_GREEN or AIM_COL_GRAY
+	aimFovStroke.Color=col
+	if hasTarget then
+		local cam=workspace.CurrentCamera
+		local targetCF=CFrame.lookAt(cam.CFrame.Position,target.Position)
+		if AIMBOT_SMOOTH then
+			local alpha=math.clamp(AIMBOT_SMOOTH_SPEED*dt*60,0.02,0.98)
+			cam.CFrame=cam.CFrame:Lerp(targetCF,alpha)
+		else
+			cam.CFrame=targetCF
+		end
+	end
+end
+local aimBindOk=pcall(function()
+	RunService:BindToRenderStep("RichardAimbot",Enum.RenderPriority.Camera.Value+1,aimLoop)
+end)
+if not aimBindOk then
+	RunService.RenderStepped:Connect(function(dt) aimLoop(dt) end)
+end
+
 -- ===================== MAIN HEARTBEAT =====================
 local heartbeatConn=nil
 local function startHeartbeat()
@@ -649,6 +829,9 @@ local function buildUI()
 	P_Hit:Toggle({ Title="Hitbox pulse", Desc="Pulse size rhythmically", Value=false, Callback=function(v) HITBOX_PULSE=v end })
 	P_Hit:Toggle({ Title="Aggro sound", Desc="Play sound within 25 studs", Value=false, Callback=function(v) AGGRO_SOUND=v end })
 	P_Hit:Divider()
+	P_Hit:Section("Safety")
+	P_Hit:Toggle({ Title="Civilian / hostage check", Desc="Never expand hitbox onto civilians or hostages", Value=true, Callback=function(v) CIVILIAN_CHECK=v end })
+	P_Hit:Divider()
 	P_Hit:Section("Sizing")
 	P_Hit:Slider({ Title="Head size", Min=1, Max=15, Value=4, Rounding=1, Callback=function(v) headSize=v end })
 	P_Hit:Slider({ Title="Body size", Min=1, Max=15, Value=7, Rounding=1, Callback=function(v) bodySize=v end })
@@ -725,6 +908,10 @@ local function buildUI()
 	P_Esp:Toggle({ Title="Health color", Desc="Overrides ESP color with live HP color", Value=false, Callback=function(v) PLAYER_HEALTH_COLOR=v end })
 	P_Esp:Toggle({ Title="Skip teammates", Value=true, Callback=function(v) PESP_TEAM_CHECK=v end })
 	P_Esp:Toggle({ Title="Skip friends", Value=true, Callback=function(v) PESP_FRIEND_CHECK=v end })
+	P_Esp:Divider()
+	P_Esp:Section("Name tags")
+	P_Esp:Toggle({ Title="ESP name", Desc="Show names above ESP\'d NPCs and players (civilians labeled separately)", Value=false,
+		Callback=function(v) ESP_NAME_ON=v; if not v then clearEspNameTags(); clearPEspNameTags() end end })
 
 	-- ============ PAGE: MORE ============
 	local P_More = Window:NewPage({ Title="More", Desc="Distance, indicators, hitbox color", Icon="sliders", TabImageColor="#CC9900" })
@@ -780,6 +967,45 @@ local function buildUI()
 		Title="DEAD SIGNAL", Desc="Black static flash, 30s cooldown", Text="FIRE",
 		Callback=function() fireDeadSignal(function(txt) dsStatus:SetRight(txt) end) end,
 	})
+
+	-- ============ PAGE: AIMBOT ============
+	local P_Aim = Window:NewPage({ Title="Aimbot", Desc="NPC and player silent aim", Icon="crosshair", TabImageColor="#B00000" })
+
+	P_Aim:Section("NPC Aimbot")
+	P_Aim:Toggle({ Title="NPC aimbot active", Value=false, Callback=function(v) AIMBOT_NPC_ON=v end })
+	P_Aim:Dropdown({ Title="NPC target part", List={"Head","Body"}, Value="Head",
+		Callback=function(v) AIMBOT_NPC_PART=v end })
+	P_Aim:Toggle({ Title="No aimbot teammate", Desc="Never lock onto NPCs on your own team", Value=true,
+		Callback=function(v) AIMBOT_NPC_TEAM_CHECK=v end })
+	P_Aim:Toggle({ Title="Wall check", Desc="Never lock through walls, raycast line-of-sight", Value=true,
+		Callback=function(v) AIMBOT_NPC_WALL_CHECK=v end })
+	P_Aim:Divider()
+
+	P_Aim:Section("Player Aimbot")
+	P_Aim:Toggle({ Title="Player aimbot active", Value=false, Callback=function(v) AIMBOT_PLAYER_ON=v end })
+	P_Aim:Dropdown({ Title="Player target part", List={"Head","Body"}, Value="Head",
+		Callback=function(v) AIMBOT_PLAYER_PART=v end })
+	P_Aim:Toggle({ Title="No aimbot teammate", Desc="Never lock onto your own team", Value=true,
+		Callback=function(v) AIMBOT_PLAYER_TEAM_CHECK=v end })
+	P_Aim:Toggle({ Title="No aimbot friend", Desc="Never lock onto Roblox friends", Value=true,
+		Callback=function(v) AIMBOT_PLAYER_FRIEND_CHECK=v end })
+	P_Aim:Toggle({ Title="Wall check", Desc="Never lock through walls, raycast line-of-sight", Value=true,
+		Callback=function(v) AIMBOT_PLAYER_WALL_CHECK=v end })
+	P_Aim:Divider()
+
+	P_Aim:Section("FOV")
+	P_Aim:Toggle({ Title="Show FOV circle", Value=true, Callback=function(v) AIMBOT_SHOW_FOV=v; aimFovCircle.Visible=v end })
+	P_Aim:Slider({ Title="FOV size", Min=20, Max=500, Value=150, Rounding=0, Suffix="px",
+		Callback=function(v) AIMBOT_FOV=v; updateAimFovCircle() end })
+	P_Aim:Slider({ Title="Max distance", Min=50, Max=2000, Value=400, Rounding=0, Suffix=" studs",
+		Callback=function(v) AIMBOT_MAX_DIST=v end })
+	P_Aim:Divider()
+
+	P_Aim:Section("Smoothing")
+	P_Aim:Toggle({ Title="Smooth aim", Desc="Lerp toward target instead of snapping", Value=true,
+		Callback=function(v) AIMBOT_SMOOTH=v end })
+	P_Aim:Slider({ Title="Smooth speed", Min=0.05, Max=1, Value=0.35, Rounding=2,
+		Callback=function(v) AIMBOT_SMOOTH_SPEED=v end })
 
 	-- ============ PAGE: SETTINGS ============
 	local P_Set = Window:NewPage({ Title="Settings", Desc="UI and theme", Icon="settings", TabImageColor="#444444" })

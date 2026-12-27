@@ -615,6 +615,18 @@ local function aimScreenDist(targetPart)
 	if sd>AIMBOT_FOV then return nil end
 	return sd
 end
+-- A part counts as a real wall only if it's solid: opaque, collidable, and not
+-- glass/window by name or material. Glass, windows, and anything non-solid never block sight.
+local function aimIsRealWall(part)
+	if not part:IsA("BasePart") then return false end
+	if part.Transparency>=0.5 then return false end -- mostly see-through, not a wall
+	if not part.CanCollide then return false end -- non-solid, bullets/sight pass through
+	local mat=part.Material
+	if mat==Enum.Material.Glass or mat==Enum.Material.ForceField then return false end
+	local nameLower=string.lower(part.Name)
+	if string.find(nameLower,"glass",1,true) or string.find(nameLower,"window",1,true) then return false end
+	return true
+end
 local function aimHasLineOfSight(char,targetPart)
 	local cam=workspace.CurrentCamera
 	local origin=cam.CFrame.Position
@@ -623,9 +635,40 @@ local function aimHasLineOfSight(char,targetPart)
 	params.FilterType=Enum.RaycastFilterType.Exclude
 	local ignore={lp.Character,char}
 	for _,p in pairs(char:GetDescendants()) do table.insert(ignore,p) end
+	-- never let your own equipped tool/viewmodel count as something blocking your own sight
+	if lp.Character then
+		for _,tool in pairs(lp.Character:GetChildren()) do
+			if tool:IsA("Tool") then
+				table.insert(ignore,tool)
+				for _,p in pairs(tool:GetDescendants()) do table.insert(ignore,p) end
+			end
+		end
+		local backpack=lp:FindFirstChildOfClass("Backpack")
+		if backpack then
+			for _,tool in pairs(backpack:GetChildren()) do
+				table.insert(ignore,tool)
+				for _,p in pairs(tool:GetDescendants()) do table.insert(ignore,p) end
+			end
+		end
+	end
 	params.FilterDescendantsInstances=ignore
-	local result=workspace:Raycast(origin,dir,params)
-	return result==nil -- nothing hit between camera and target = clear line of sight
+	-- walk every hit along the ray: only a real solid wall stops sight, glass/windows/non-solids are skipped
+	local remainingOrigin=origin
+	local remainingDir=dir
+	for _=1,8 do -- cap iterations so a dense stack of glass panes can't hang the frame
+		local result=workspace:Raycast(remainingOrigin,remainingDir,params)
+		if not result then return true end -- nothing left in the way at all
+		if aimIsRealWall(result.Instance) then return false end -- hit a real wall, blocked
+		-- hit something non-solid (glass/window) - ignore it and keep casting past it
+		table.insert(ignore,result.Instance)
+		params.FilterDescendantsInstances=ignore
+		local traveled=(result.Position-origin).Magnitude
+		local totalLen=dir.Magnitude
+		if traveled>=totalLen then return true end -- reached the target, nothing solid found
+		remainingOrigin=result.Position+dir.Unit*0.05
+		remainingDir=dir-(remainingOrigin-origin)
+	end
+	return true
 end
 local function aimGetBestTarget()
 	local best=nil; local bestDist=math.huge

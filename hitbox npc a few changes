@@ -582,7 +582,9 @@ local AIM_COL_GRAY=Color3.fromRGB(120,120,120); local AIM_COL_GREEN=Color3.fromR
 
 -- FOV circle GUI, built once at module scope so the UI page toggles existing instances
 local aimGui=Instance.new("ScreenGui")
-aimGui.Name="RichardAimGui"; aimGui.ResetOnSpawn=false; aimGui.Parent=pg
+aimGui.Name="RichardAimGui"; aimGui.ResetOnSpawn=false
+aimGui.IgnoreGuiInset=true -- without this, (0.5,0.5) centers below the top bar, not true screen-center
+aimGui.Parent=pg
 local aimFovCircle=Instance.new("Frame")
 aimFovCircle.AnchorPoint=Vector2.new(0.5,0.5) -- anchor at its own center, not top-left
 aimFovCircle.Size=UDim2.new(0,AIMBOT_FOV*2,0,AIMBOT_FOV*2)

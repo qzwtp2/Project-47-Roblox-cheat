@@ -584,16 +584,17 @@ local AIM_COL_GRAY=Color3.fromRGB(120,120,120); local AIM_COL_GREEN=Color3.fromR
 local aimGui=Instance.new("ScreenGui")
 aimGui.Name="RichardAimGui"; aimGui.ResetOnSpawn=false; aimGui.Parent=pg
 local aimFovCircle=Instance.new("Frame")
+aimFovCircle.AnchorPoint=Vector2.new(0.5,0.5) -- anchor at its own center, not top-left
 aimFovCircle.Size=UDim2.new(0,AIMBOT_FOV*2,0,AIMBOT_FOV*2)
-aimFovCircle.Position=UDim2.new(0.5,-AIMBOT_FOV,0.5,-AIMBOT_FOV)
+aimFovCircle.Position=UDim2.new(0.5,0,0.5,0) -- true center of the ScreenGui, no manual offset math
 aimFovCircle.BackgroundTransparency=1; aimFovCircle.BorderSizePixel=0
 aimFovCircle.Visible=true; aimFovCircle.ZIndex=15; aimFovCircle.Parent=aimGui
 Instance.new("UICorner",aimFovCircle).CornerRadius=UDim.new(1,0)
 local aimFovStroke=Instance.new("UIStroke")
 aimFovStroke.Color=AIM_COL_GRAY; aimFovStroke.Thickness=1.5; aimFovStroke.Parent=aimFovCircle
 local function updateAimFovCircle()
+	-- AnchorPoint handles the centering now, so resizing never needs to touch Position
 	aimFovCircle.Size=UDim2.new(0,AIMBOT_FOV*2,0,AIMBOT_FOV*2)
-	aimFovCircle.Position=UDim2.new(0.5,-AIMBOT_FOV,0.5,-AIMBOT_FOV)
 end
 
 local function aimGetPart(char,part)

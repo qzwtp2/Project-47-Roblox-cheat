@@ -573,10 +573,9 @@ end)
 -- ===================== AIMBOT (NPC + Player, own namespace) =====================
 local AIMBOT_NPC_ON=false; local AIMBOT_PLAYER_ON=false
 local AIMBOT_NPC_PART="Head"; local AIMBOT_PLAYER_PART="Head"
-local AIMBOT_NPC_TEAM_CHECK=true -- NPCs have no friends, team check only
 local AIMBOT_PLAYER_TEAM_CHECK=true; local AIMBOT_PLAYER_FRIEND_CHECK=true
 local AIMBOT_NPC_WALL_CHECK=true; local AIMBOT_PLAYER_WALL_CHECK=true
-local AIMBOT_SHOW_FOV=true; local AIMBOT_FOV=150; local AIMBOT_MAX_DIST=400
+local AIMBOT_SHOW_FOV=true; local AIMBOT_FOV=40; local AIMBOT_MAX_DIST=1898
 local AIMBOT_SMOOTH=true; local AIMBOT_SMOOTH_SPEED=0.35
 local AIM_COL_GRAY=Color3.fromRGB(120,120,120); local AIM_COL_GREEN=Color3.fromRGB(0,220,80)
 
@@ -678,14 +677,12 @@ local function aimGetBestTarget()
 	if AIMBOT_NPC_ON then
 		for char in pairs(KnownNPCs) do
 			if char and char.Parent then
-				if not (AIMBOT_NPC_TEAM_CHECK and lp.Team and char:FindFirstChild("Team") and char.Team.Value==lp.Team) then
-					local part=aimGetPart(char,AIMBOT_NPC_PART)
-					if part then
-						local sd=aimScreenDist(part)
-						if sd and sd<bestDist then
-							if (not AIMBOT_NPC_WALL_CHECK) or aimHasLineOfSight(char,part) then
-								best=part; bestDist=sd
-							end
+				local part=aimGetPart(char,AIMBOT_NPC_PART)
+				if part then
+					local sd=aimScreenDist(part)
+					if sd and sd<bestDist then
+						if (not AIMBOT_NPC_WALL_CHECK) or aimHasLineOfSight(char,part) then
+							best=part; bestDist=sd
 						end
 					end
 				end
@@ -1021,8 +1018,6 @@ local function buildUI()
 	P_Aim:Toggle({ Title="NPC aimbot active", Value=false, Callback=function(v) AIMBOT_NPC_ON=v end })
 	P_Aim:Dropdown({ Title="NPC target part", List={"Head","Body"}, Value="Head",
 		Callback=function(v) AIMBOT_NPC_PART=v end })
-	P_Aim:Toggle({ Title="No aimbot teammate", Desc="Never lock onto NPCs on your own team", Value=true,
-		Callback=function(v) AIMBOT_NPC_TEAM_CHECK=v end })
 	P_Aim:Toggle({ Title="Wall check", Desc="Never lock through walls, raycast line-of-sight", Value=true,
 		Callback=function(v) AIMBOT_NPC_WALL_CHECK=v end })
 	P_Aim:Divider()
@@ -1041,9 +1036,9 @@ local function buildUI()
 
 	P_Aim:Section("FOV")
 	P_Aim:Toggle({ Title="Show FOV circle", Value=true, Callback=function(v) AIMBOT_SHOW_FOV=v; aimFovCircle.Visible=v end })
-	P_Aim:Slider({ Title="FOV size", Min=20, Max=500, Value=150, Rounding=0, Suffix="px",
+	P_Aim:Slider({ Title="FOV size", Min=20, Max=500, Value=40, Rounding=0, Suffix="px",
 		Callback=function(v) AIMBOT_FOV=v; updateAimFovCircle() end })
-	P_Aim:Slider({ Title="Max distance", Min=50, Max=2000, Value=400, Rounding=0, Suffix=" studs",
+	P_Aim:Slider({ Title="Max distance", Min=50, Max=2000, Value=1898, Rounding=0, Suffix=" studs",
 		Callback=function(v) AIMBOT_MAX_DIST=v end })
 	P_Aim:Divider()
 
@@ -1080,11 +1075,12 @@ local function buildUI()
 end
 
 -- ===================== LAUNCH =====================
-local MUSIC_URL="https://raw.githubusercontent.com/HaTapLamScript/MAMBO-PROJECT/refs/heads/main/Script/UNIVERSAL/Youtube_player.lua"
+-- [MAMBO PROJECT] YOUTUBE PLAYER V2 -- old V1 player removed entirely, this replaces it
+local MUSIC_URL="https://raw.githubusercontent.com/HaTapLamScript/MAMBO-PROJECT/refs/heads/main/Script/UNIVERSAL/Youtube%20Player%20V2.lua"
 
 local function startMusic()
 	local ok,err=pcall(function()
-		local src=game:HttpGet(MUSIC_URL)
+		local src=game:HttpGet(MUSIC_URL,true)
 		local fn,ce=loadstring(src)
 		if fn then fn() else warn("Music compile error: "..tostring(ce)) end
 	end)

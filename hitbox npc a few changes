@@ -23,11 +23,16 @@ local PLAYER_ESP_ON=false; local PLAYER_HEALTH_COLOR=false
 local ESP_COLOR=Color3.fromRGB(0,140,255) -- default BLUE
 local ESP_STYLE="Faint"; local INDICATOR=false; local RED_SYMBOL=false; local TEAM_CHECK=true
 local FRIEND_CHECK=true; local RAGE_MODE=false; local PESP_TEAM_CHECK=true; local PESP_FRIEND_CHECK=true
-local H_DEATH_FLASH=false; local H_HEARTBEAT=false; local H_FLOAT_NUMS=false; local H_LAST_BREATH=false
-local H_PURGATORY=false; local H_SOUL_LEECH=false; local H_WATCHER=false; local H_GHOST_MODE=false
-local H_CORRUPTION=false; local H_SHADOW_CLONE=false; local H_BLOOD_TRAIL=false; local H_THE_MARK=false
-local H_VOID_CAGE=false; local H_PHANTOM_STEP=false; local H_FOG=false; local H_RED_RAIN=false
-local H_GROUND_CRACK=false; local H_FLICKER=false; local H_SHATTER=false
+-- Horror system toggles, collapsed into one table instead of 19 separate locals.
+-- (Same fix as the TH table below: too many flat top-level locals was blowing past
+-- Lua's 200-local-per-function ceiling and crashing loadstring with a nil chunk.)
+local H={
+	DEATH_FLASH=false, HEARTBEAT=false, FLOAT_NUMS=false, LAST_BREATH=false,
+	PURGATORY=false, SOUL_LEECH=false, WATCHER=false, GHOST_MODE=false,
+	CORRUPTION=false, SHADOW_CLONE=false, BLOOD_TRAIL=false, THE_MARK=false,
+	VOID_CAGE=false, PHANTOM_STEP=false, FOG=false, RED_RAIN=false,
+	GROUND_CRACK=false, FLICKER=false, SHATTER=false,
+}
 
 local CIVILIAN_CHECK=true -- on by default: hitbox never expands onto civilians/hostages
 local ESP_NAME_ON=false -- ESP nametags, off by default
@@ -310,7 +315,7 @@ local function updFloatNum(char)
 end
 local function clearFloatNums() for _,bg in pairs(FloatNumBillboards) do if bg and bg.Parent then bg:Destroy() end end; FloatNumBillboards={} end
 local function doDeathFlash(pos)
-	if not H_DEATH_FLASH then return end
+	if not H.DEATH_FLASH then return end
 	task.spawn(function()
 		local p=Instance.new("Part"); p.Anchored=true; p.CanCollide=false; p.Size=Vector3.new(8,8,8)
 		p.Position=pos; p.Material=Enum.Material.Neon; p.Color=Color3.fromRGB(255,20,20); p.Transparency=0; p.Parent=Workspace
@@ -318,7 +323,7 @@ local function doDeathFlash(pos)
 	end)
 end
 local function doShatter(char)
-	if not H_SHATTER then return end
+	if not H.SHATTER then return end
 	task.spawn(function()
 		local hrp=char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso"); if not hrp then return end
 		local pos=hrp.Position
@@ -333,13 +338,13 @@ local function doShatter(char)
 end
 local function doKillAudio(pos)
 	task.spawn(function()
-		if H_LAST_BREATH then
+		if H.LAST_BREATH then
 			local p=Instance.new("Part"); p.Anchored=true; p.Transparency=1; p.CanCollide=false; p.Position=pos; p.Parent=Workspace
 			local s=Instance.new("Sound"); s.SoundId="rbxassetid://2294972532"; s.Volume=0.85; s.Parent=p; s:Play()
 			task.wait(4); p:Destroy()
 		end
-		if H_PURGATORY then
-			task.wait(H_LAST_BREATH and 0.6 or 0)
+		if H.PURGATORY then
+			task.wait(H.LAST_BREATH and 0.6 or 0)
 			local p2=Instance.new("Part"); p2.Anchored=true; p2.Transparency=1; p2.CanCollide=false
 			p2.Position=pos+Vector3.new(0,-5,0); p2.Parent=Workspace
 			local s2=Instance.new("Sound"); s2.SoundId="rbxassetid://2865227915"; s2.Volume=0.9; s2.Parent=p2; s2:Play()
@@ -694,36 +699,35 @@ end
 -- ===================== TARGET HIGHLIGHT (box / faint blue fill / HP bar) =====================
 -- One shared visual rig, reused for whichever char is currently locked. Destroyed/rebuilt
 -- when the locked target changes so it never lingers on a stale or dead character.
-local thHighlight=nil -- faint blue Highlight instance
-local thBoxGui=nil -- ScreenGui holding the box + HP bar
-local thBoxFrame=nil -- the box outline itself (world-to-screen positioned every frame)
-local thHpBarBg=nil; local thHpBarFill=nil
-local thCurrentChar=nil
+-- Collapsed into one table instead of loose locals: the script was hitting Lua's 200-local
+-- ceiling for a single function once every feature's own locals stacked up, which made
+-- loadstring return nil and crash with "attempt to call a nil value" at load time.
+local TH={Highlight=nil,BoxGui=nil,BoxFrame=nil,HpBarBg=nil,HpBarFill=nil,CurrentChar=nil}
 
 local function thBuild()
-	thBoxGui=Instance.new("ScreenGui")
-	thBoxGui.Name="RichardTargetHighlightGui"; thBoxGui.ResetOnSpawn=false
-	thBoxGui.IgnoreGuiInset=true; thBoxGui.Parent=pg
+	TH.BoxGui=Instance.new("ScreenGui")
+	TH.BoxGui.Name="RichardTargetHighlightGui"; TH.BoxGui.ResetOnSpawn=false
+	TH.BoxGui.IgnoreGuiInset=true; TH.BoxGui.Parent=pg
 
-	thBoxFrame=Instance.new("Frame")
-	thBoxFrame.BackgroundTransparency=1; thBoxFrame.BorderSizePixel=0
-	thBoxFrame.Visible=false; thBoxFrame.ZIndex=14; thBoxFrame.Parent=thBoxGui
+	TH.BoxFrame=Instance.new("Frame")
+	TH.BoxFrame.BackgroundTransparency=1; TH.BoxFrame.BorderSizePixel=0
+	TH.BoxFrame.Visible=false; TH.BoxFrame.ZIndex=14; TH.BoxFrame.Parent=TH.BoxGui
 	local boxStroke=Instance.new("UIStroke")
-	boxStroke.Color=AIM_COL_TARGET_BLUE; boxStroke.Thickness=2; boxStroke.Parent=thBoxFrame
+	boxStroke.Color=AIM_COL_TARGET_BLUE; boxStroke.Thickness=2; boxStroke.Parent=TH.BoxFrame
 
-	thHpBarBg=Instance.new("Frame")
-	thHpBarBg.Size=UDim2.new(1,0,0,5); thHpBarBg.BackgroundColor3=Color3.fromRGB(10,10,10)
-	thHpBarBg.BorderSizePixel=0; thHpBarBg.Visible=false; thHpBarBg.ZIndex=14; thHpBarBg.Parent=thBoxGui
-	thHpBarFill=Instance.new("Frame")
-	thHpBarFill.Size=UDim2.new(1,0,1,0); thHpBarFill.BackgroundColor3=Color3.fromRGB(0,220,80)
-	thHpBarFill.BorderSizePixel=0; thHpBarFill.ZIndex=15; thHpBarFill.Parent=thHpBarBg
+	TH.HpBarBg=Instance.new("Frame")
+	TH.HpBarBg.Size=UDim2.new(1,0,0,5); TH.HpBarBg.BackgroundColor3=Color3.fromRGB(10,10,10)
+	TH.HpBarBg.BorderSizePixel=0; TH.HpBarBg.Visible=false; TH.HpBarBg.ZIndex=14; TH.HpBarBg.Parent=TH.BoxGui
+	TH.HpBarFill=Instance.new("Frame")
+	TH.HpBarFill.Size=UDim2.new(1,0,1,0); TH.HpBarFill.BackgroundColor3=Color3.fromRGB(0,220,80)
+	TH.HpBarFill.BorderSizePixel=0; TH.HpBarFill.ZIndex=15; TH.HpBarFill.Parent=TH.HpBarBg
 end
 thBuild()
 
 local function thClear()
-	if thHighlight then pcall(function() thHighlight:Destroy() end); thHighlight=nil end
-	thBoxFrame.Visible=false; thHpBarBg.Visible=false
-	thCurrentChar=nil
+	if TH.Highlight then pcall(function() TH.Highlight:Destroy() end); TH.Highlight=nil end
+	TH.BoxFrame.Visible=false; TH.HpBarBg.Visible=false
+	TH.CurrentChar=nil
 end
 
 -- Call every frame the aimbot has a live locked target. charIsNPC picks which set of
@@ -738,23 +742,23 @@ local function thUpdate(char,charIsNPC)
 	if not (boxOn or hlOn or hpOn) then thClear(); return end
 	if not char or not char.Parent then thClear(); return end
 
-	if thCurrentChar~=char then
+	if TH.CurrentChar~=char then
 		thClear()
-		thCurrentChar=char
+		TH.CurrentChar=char
 	end
 
 	-- faint blue Highlight over the whole target
 	if hlOn then
-		if not thHighlight or not thHighlight.Parent then
-			thHighlight=Instance.new("Highlight")
-			thHighlight.Adornee=char; thHighlight.Parent=char
-			thHighlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
-			thHighlight.FillColor=AIM_COL_TARGET_BLUE; thHighlight.OutlineColor=AIM_COL_TARGET_BLUE
-			thHighlight.FillTransparency=0.75 -- faint, not solid
-			thHighlight.OutlineTransparency=0.2
+		if not TH.Highlight or not TH.Highlight.Parent then
+			TH.Highlight=Instance.new("Highlight")
+			TH.Highlight.Adornee=char; TH.Highlight.Parent=char
+			TH.Highlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+			TH.Highlight.FillColor=AIM_COL_TARGET_BLUE; TH.Highlight.OutlineColor=AIM_COL_TARGET_BLUE
+			TH.Highlight.FillTransparency=0.75 -- faint, not solid
+			TH.Highlight.OutlineTransparency=0.2
 		end
-	elseif thHighlight then
-		pcall(function() thHighlight:Destroy() end); thHighlight=nil
+	elseif TH.Highlight then
+		pcall(function() TH.Highlight:Destroy() end); TH.Highlight=nil
 	end
 
 	-- world-to-screen box drawn from the character's bounding box corners
@@ -777,22 +781,22 @@ local function thUpdate(char,charIsNPC)
 			maxX=math.max(maxX,sp.X); maxY=math.max(maxY,sp.Y)
 		end
 		if anyOnScreen then
-			thBoxFrame.Position=UDim2.fromOffset(minX,minY)
-			thBoxFrame.Size=UDim2.fromOffset(maxX-minX,maxY-minY)
-			thBoxFrame.Visible=true
+			TH.BoxFrame.Position=UDim2.fromOffset(minX,minY)
+			TH.BoxFrame.Size=UDim2.fromOffset(maxX-minX,maxY-minY)
+			TH.BoxFrame.Visible=true
 			if hpOn then
-				thHpBarBg.Position=UDim2.fromOffset(minX,minY-9)
-				thHpBarBg.Size=UDim2.fromOffset(maxX-minX,5)
-				thHpBarBg.Visible=true
+				TH.HpBarBg.Position=UDim2.fromOffset(minX,minY-9)
+				TH.HpBarBg.Size=UDim2.fromOffset(maxX-minX,5)
+				TH.HpBarBg.Visible=true
 			else
-				thHpBarBg.Visible=false
+				TH.HpBarBg.Visible=false
 			end
 		else
-			thBoxFrame.Visible=false; thHpBarBg.Visible=false
+			TH.BoxFrame.Visible=false; TH.HpBarBg.Visible=false
 		end
 	else
-		thBoxFrame.Visible=false
-		if not boxOn then thHpBarBg.Visible=false end
+		TH.BoxFrame.Visible=false
+		if not boxOn then TH.HpBarBg.Visible=false end
 	end
 
 	-- HP bar can show even without the box, anchored above the head instead
@@ -802,11 +806,11 @@ local function thUpdate(char,charIsNPC)
 		if head then
 			local sp,on=cam:WorldToViewportPoint(head.Position+Vector3.new(0,1.2,0))
 			if on then
-				thHpBarBg.Position=UDim2.fromOffset(sp.X-30,sp.Y)
-				thHpBarBg.Size=UDim2.fromOffset(60,5)
-				thHpBarBg.Visible=true
+				TH.HpBarBg.Position=UDim2.fromOffset(sp.X-30,sp.Y)
+				TH.HpBarBg.Size=UDim2.fromOffset(60,5)
+				TH.HpBarBg.Visible=true
 			else
-				thHpBarBg.Visible=false
+				TH.HpBarBg.Visible=false
 			end
 		end
 	end
@@ -815,8 +819,8 @@ local function thUpdate(char,charIsNPC)
 		local hum=char:FindFirstChildOfClass("Humanoid")
 		if hum and hum.MaxHealth>0 then
 			local pct=math.clamp(hum.Health/hum.MaxHealth,0,1)
-			thHpBarFill.Size=UDim2.new(pct,0,1,0)
-			thHpBarFill.BackgroundColor3=Color3.fromRGB(math.floor(255*(1-pct)),math.floor(255*pct),60)
+			TH.HpBarFill.Size=UDim2.new(pct,0,1,0)
+			TH.HpBarFill.BackgroundColor3=Color3.fromRGB(math.floor(255*(1-pct)),math.floor(255*pct),60)
 		end
 	end
 end
@@ -956,48 +960,48 @@ local function startHeartbeat()
 		end
 		if ESP_ON then for char in pairs(KnownNPCs) do if char and char.Parent then applyESP(char) else KnownNPCs[char]=nil end end end
 		if PLAYER_ESP_ON then for plr in pairs(KnownPlayers) do applyPESP(plr) end end
-		if H_HEARTBEAT then
+		if H.HEARTBEAT then
 			local _,nd=getNearestEnemy(); local spd=math.clamp(1+(1-nd/maxDistance)*3,1,4)
 			hbSnd.PlaybackSpeed=spd; if not hbSnd.IsPlaying then hbSnd:Play() end
 		elseif hbSnd.IsPlaying then hbSnd:Stop() end
-		if H_FLOAT_NUMS then
+		if H.FLOAT_NUMS then
 			for char in pairs(KnownNPCs) do updFloatNum(char) end
 			for plr in pairs(KnownPlayers) do if plr.Character then updFloatNum(plr.Character) end end
 		end
-		if H_SOUL_LEECH then
+		if H.SOUL_LEECH then
 			for char in pairs(KnownNPCs) do updSoulLeech(char) end
 			for plr in pairs(KnownPlayers) do if plr.Character then updSoulLeech(plr.Character) end end
 		end
-		if H_WATCHER then local nearest=getNearestEnemy(); if nearest then updWatcher(nearest) end end
-		if H_GHOST_MODE then
+		if H.WATCHER then local nearest=getNearestEnemy(); if nearest then updWatcher(nearest) end end
+		if H.GHOST_MODE then
 			for char in pairs(KnownNPCs) do updGhostMode(char) end
 			for plr in pairs(KnownPlayers) do if plr.Character then updGhostMode(plr.Character) end end
 		end
-		if H_CORRUPTION then
+		if H.CORRUPTION then
 			for char in pairs(KnownNPCs) do if getDist(char)<=maxDistance then updCorruption(char) end end
 			for plr in pairs(KnownPlayers) do if plr.Character and getDist(plr.Character)<=maxDistance then updCorruption(plr.Character) end end
 		end
-		if H_SHADOW_CLONE then
+		if H.SHADOW_CLONE then
 			for char in pairs(KnownNPCs) do updShadowClone(char) end
 			for plr in pairs(KnownPlayers) do if plr.Character then updShadowClone(plr.Character) end end
 		end
-		if H_BLOOD_TRAIL then
+		if H.BLOOD_TRAIL then
 			for char in pairs(KnownNPCs) do spawnBloodTrail(char) end
 			for plr in pairs(KnownPlayers) do if plr.Character then spawnBloodTrail(plr.Character) end end
 		end
-		if H_THE_MARK then local nearest=getNearestEnemy(); if nearest then applyMark(nearest) end end
-		if H_VOID_CAGE then local nearest=getNearestEnemy(); if nearest then doVoidCage(nearest) end end
-		if H_PHANTOM_STEP then
+		if H.THE_MARK then local nearest=getNearestEnemy(); if nearest then applyMark(nearest) end end
+		if H.VOID_CAGE then local nearest=getNearestEnemy(); if nearest then doVoidCage(nearest) end end
+		if H.PHANTOM_STEP then
 			for char in pairs(KnownNPCs) do spawnPhantom(char) end
 			for plr in pairs(KnownPlayers) do if plr.Character then spawnPhantom(plr.Character) end end
 		end
-		if H_FOG then updFog() end
-		if H_RED_RAIN then spawnRedRain() end
-		if H_GROUND_CRACK then
+		if H.FOG then updFog() end
+		if H.RED_RAIN then spawnRedRain() end
+		if H.GROUND_CRACK then
 			for char in pairs(KnownNPCs) do updGroundCrack(char) end
 			for plr in pairs(KnownPlayers) do if plr.Character then updGroundCrack(plr.Character) end end
 		end
-		if H_FLICKER then updFlicker() elseif flickerTime>0 then flickerTime=0; stopFlicker() end
+		if H.FLICKER then updFlicker() elseif flickerTime>0 then flickerTime=0; stopFlicker() end
 	end)
 end
 
@@ -1172,29 +1176,29 @@ local function buildUI()
 	-- ============ PAGE: HORROR ============
 	local P_Hor = Window:NewPage({ Title="Horror", Desc="All off by default", Icon="skull", TabImageColor="#880000" })
 	P_Hor:Section("Kill effects")
-	P_Hor:Toggle({ Title="Death flash", Value=false, Callback=function(v) H_DEATH_FLASH=v end })
-	P_Hor:Toggle({ Title="Shatter", Desc="Debris burst on kill", Value=false, Callback=function(v) H_SHATTER=v end })
-	P_Hor:Toggle({ Title="Last breath", Desc="Gasping audio on kill", Value=false, Callback=function(v) H_LAST_BREATH=v end })
-	P_Hor:Toggle({ Title="Purgatory call", Desc="Eerie audio on kill", Value=false, Callback=function(v) H_PURGATORY=v end })
+	P_Hor:Toggle({ Title="Death flash", Value=false, Callback=function(v) H.DEATH_FLASH=v end })
+	P_Hor:Toggle({ Title="Shatter", Desc="Debris burst on kill", Value=false, Callback=function(v) H.SHATTER=v end })
+	P_Hor:Toggle({ Title="Last breath", Desc="Gasping audio on kill", Value=false, Callback=function(v) H.LAST_BREATH=v end })
+	P_Hor:Toggle({ Title="Purgatory call", Desc="Eerie audio on kill", Value=false, Callback=function(v) H.PURGATORY=v end })
 	P_Hor:Divider()
 	P_Hor:Section("Ambient")
-	P_Hor:Toggle({ Title="Heartbeat", Desc="Speeds up near enemies", Value=false, Callback=function(v) H_HEARTBEAT=v; if not v then hbSnd:Stop() end end })
-	P_Hor:Toggle({ Title="Floating numbers", Desc="Live HP above every enemy", Value=false, Callback=function(v) H_FLOAT_NUMS=v; if not v then clearFloatNums() end end })
-	P_Hor:Toggle({ Title="Flickering world", Desc="Pulses world lighting", Value=false, Callback=function(v) H_FLICKER=v; if not v then stopFlicker() end end })
+	P_Hor:Toggle({ Title="Heartbeat", Desc="Speeds up near enemies", Value=false, Callback=function(v) H.HEARTBEAT=v; if not v then hbSnd:Stop() end end })
+	P_Hor:Toggle({ Title="Floating numbers", Desc="Live HP above every enemy", Value=false, Callback=function(v) H.FLOAT_NUMS=v; if not v then clearFloatNums() end end })
+	P_Hor:Toggle({ Title="Flickering world", Desc="Pulses world lighting", Value=false, Callback=function(v) H.FLICKER=v; if not v then stopFlicker() end end })
 	P_Hor:Divider()
 	P_Hor:Section("Presence effects")
-	P_Hor:Toggle({ Title="Soul leech", Value=false, Callback=function(v) H_SOUL_LEECH=v; if not v then clearSoulLeech() end end })
-	P_Hor:Toggle({ Title="The watcher", Value=false, Callback=function(v) H_WATCHER=v; if not v then clearWatcher() end end })
-	P_Hor:Toggle({ Title="Ghost mode", Value=false, Callback=function(v) H_GHOST_MODE=v end })
-	P_Hor:Toggle({ Title="Corruption aura", Value=false, Callback=function(v) H_CORRUPTION=v; if not v then clearCorruption() end end })
-	P_Hor:Toggle({ Title="Shadow clone", Value=false, Callback=function(v) H_SHADOW_CLONE=v; if not v then clearShadowClones() end end })
-	P_Hor:Toggle({ Title="Blood trail", Value=false, Callback=function(v) H_BLOOD_TRAIL=v end })
-	P_Hor:Toggle({ Title="The mark", Value=false, Callback=function(v) H_THE_MARK=v; if not v then clearMarks() end end })
-	P_Hor:Toggle({ Title="Void cage", Value=false, Callback=function(v) H_VOID_CAGE=v end })
-	P_Hor:Toggle({ Title="Phantom step", Value=false, Callback=function(v) H_PHANTOM_STEP=v end })
-	P_Hor:Toggle({ Title="Fog of death", Value=false, Callback=function(v) H_FOG=v; if not v then clearFog() end end })
-	P_Hor:Toggle({ Title="Red rain", Value=false, Callback=function(v) H_RED_RAIN=v end })
-	P_Hor:Toggle({ Title="Ground crack", Value=false, Callback=function(v) H_GROUND_CRACK=v; if not v then clearGroundCrack() end end })
+	P_Hor:Toggle({ Title="Soul leech", Value=false, Callback=function(v) H.SOUL_LEECH=v; if not v then clearSoulLeech() end end })
+	P_Hor:Toggle({ Title="The watcher", Value=false, Callback=function(v) H.WATCHER=v; if not v then clearWatcher() end end })
+	P_Hor:Toggle({ Title="Ghost mode", Value=false, Callback=function(v) H.GHOST_MODE=v end })
+	P_Hor:Toggle({ Title="Corruption aura", Value=false, Callback=function(v) H.CORRUPTION=v; if not v then clearCorruption() end end })
+	P_Hor:Toggle({ Title="Shadow clone", Value=false, Callback=function(v) H.SHADOW_CLONE=v; if not v then clearShadowClones() end end })
+	P_Hor:Toggle({ Title="Blood trail", Value=false, Callback=function(v) H.BLOOD_TRAIL=v end })
+	P_Hor:Toggle({ Title="The mark", Value=false, Callback=function(v) H.THE_MARK=v; if not v then clearMarks() end end })
+	P_Hor:Toggle({ Title="Void cage", Value=false, Callback=function(v) H.VOID_CAGE=v end })
+	P_Hor:Toggle({ Title="Phantom step", Value=false, Callback=function(v) H.PHANTOM_STEP=v end })
+	P_Hor:Toggle({ Title="Fog of death", Value=false, Callback=function(v) H.FOG=v; if not v then clearFog() end end })
+	P_Hor:Toggle({ Title="Red rain", Value=false, Callback=function(v) H.RED_RAIN=v end })
+	P_Hor:Toggle({ Title="Ground crack", Value=false, Callback=function(v) H.GROUND_CRACK=v; if not v then clearGroundCrack() end end })
 	P_Hor:Divider()
 	P_Hor:Section("Manual")
 	local dsStatus = P_Hor:RightLabel({ Title="Dead Signal", Right="ready" })

@@ -578,6 +578,24 @@ local AIMBOT_NPC_WALL_CHECK=true; local AIMBOT_PLAYER_WALL_CHECK=true
 local AIMBOT_SHOW_FOV=true; local AIMBOT_FOV=40; local AIMBOT_MAX_DIST=1898
 local AIMBOT_SMOOTH=true; local AIMBOT_SMOOTH_SPEED=0.35
 local AIM_COL_GRAY=Color3.fromRGB(120,120,120); local AIM_COL_GREEN=Color3.fromRGB(0,220,80)
+local AIM_COL_TARGET_BLUE=Color3.fromRGB(40,140,255)
+
+-- Closest targeting: pick nearest-by-distance instead of nearest-to-FOV-center.
+local AIMBOT_NPC_CLOSEST=true   -- NPC: on by default
+local AIMBOT_PLAYER_CLOSEST=false -- Player: off by default
+
+-- Target highlight (box / faint blue highlight / HP bar), independent toggles each.
+-- NPC: all on by default. Player: all off by default.
+local AIMBOT_NPC_TH_BOX=true; local AIMBOT_NPC_TH_HIGHLIGHT=true; local AIMBOT_NPC_TH_HP=true
+local AIMBOT_PLAYER_TH_BOX=false; local AIMBOT_PLAYER_TH_HIGHLIGHT=false; local AIMBOT_PLAYER_TH_HP=false
+
+-- Remove aimbot lock immediately when the current target dies. On by default for both.
+local AIMBOT_NPC_REMOVE_ON_DEATH=true
+local AIMBOT_PLAYER_REMOVE_ON_DEATH=true
+
+-- Sticky-target memory so "remove on death" and highlight tracking have something to check against.
+local aimCurrentTarget=nil -- the BasePart currently locked (Head/Body of whichever char)
+local aimCurrentChar=nil -- the Model that part belongs to
 
 -- FOV circle GUI, built once at module scope so the UI page toggles existing instances
 local aimGui=Instance.new("ScreenGui")
@@ -672,17 +690,153 @@ local function aimHasLineOfSight(char,targetPart)
 	end
 	return true
 end
+
+-- ===================== TARGET HIGHLIGHT (box / faint blue fill / HP bar) =====================
+-- One shared visual rig, reused for whichever char is currently locked. Destroyed/rebuilt
+-- when the locked target changes so it never lingers on a stale or dead character.
+local thHighlight=nil -- faint blue Highlight instance
+local thBoxGui=nil -- ScreenGui holding the box + HP bar
+local thBoxFrame=nil -- the box outline itself (world-to-screen positioned every frame)
+local thHpBarBg=nil; local thHpBarFill=nil
+local thCurrentChar=nil
+
+local function thBuild()
+	thBoxGui=Instance.new("ScreenGui")
+	thBoxGui.Name="RichardTargetHighlightGui"; thBoxGui.ResetOnSpawn=false
+	thBoxGui.IgnoreGuiInset=true; thBoxGui.Parent=pg
+
+	thBoxFrame=Instance.new("Frame")
+	thBoxFrame.BackgroundTransparency=1; thBoxFrame.BorderSizePixel=0
+	thBoxFrame.Visible=false; thBoxFrame.ZIndex=14; thBoxFrame.Parent=thBoxGui
+	local boxStroke=Instance.new("UIStroke")
+	boxStroke.Color=AIM_COL_TARGET_BLUE; boxStroke.Thickness=2; boxStroke.Parent=thBoxFrame
+
+	thHpBarBg=Instance.new("Frame")
+	thHpBarBg.Size=UDim2.new(1,0,0,5); thHpBarBg.BackgroundColor3=Color3.fromRGB(10,10,10)
+	thHpBarBg.BorderSizePixel=0; thHpBarBg.Visible=false; thHpBarBg.ZIndex=14; thHpBarBg.Parent=thBoxGui
+	thHpBarFill=Instance.new("Frame")
+	thHpBarFill.Size=UDim2.new(1,0,1,0); thHpBarFill.BackgroundColor3=Color3.fromRGB(0,220,80)
+	thHpBarFill.BorderSizePixel=0; thHpBarFill.ZIndex=15; thHpBarFill.Parent=thHpBarBg
+end
+thBuild()
+
+local function thClear()
+	if thHighlight then pcall(function() thHighlight:Destroy() end); thHighlight=nil end
+	thBoxFrame.Visible=false; thHpBarBg.Visible=false
+	thCurrentChar=nil
+end
+
+-- Call every frame the aimbot has a live locked target. charIsNPC picks which set of
+-- three toggles (NPC vs Player) govern this target's visuals.
+local function thUpdate(char,charIsNPC)
+	local boxOn, hlOn, hpOn
+	if charIsNPC then
+		boxOn, hlOn, hpOn = AIMBOT_NPC_TH_BOX, AIMBOT_NPC_TH_HIGHLIGHT, AIMBOT_NPC_TH_HP
+	else
+		boxOn, hlOn, hpOn = AIMBOT_PLAYER_TH_BOX, AIMBOT_PLAYER_TH_HIGHLIGHT, AIMBOT_PLAYER_TH_HP
+	end
+	if not (boxOn or hlOn or hpOn) then thClear(); return end
+	if not char or not char.Parent then thClear(); return end
+
+	if thCurrentChar~=char then
+		thClear()
+		thCurrentChar=char
+	end
+
+	-- faint blue Highlight over the whole target
+	if hlOn then
+		if not thHighlight or not thHighlight.Parent then
+			thHighlight=Instance.new("Highlight")
+			thHighlight.Adornee=char; thHighlight.Parent=char
+			thHighlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+			thHighlight.FillColor=AIM_COL_TARGET_BLUE; thHighlight.OutlineColor=AIM_COL_TARGET_BLUE
+			thHighlight.FillTransparency=0.75 -- faint, not solid
+			thHighlight.OutlineTransparency=0.2
+		end
+	elseif thHighlight then
+		pcall(function() thHighlight:Destroy() end); thHighlight=nil
+	end
+
+	-- world-to-screen box drawn from the character's bounding box corners
+	local hrp=char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso")
+	if boxOn and hrp then
+		local cam=workspace.CurrentCamera
+		local cf,size=char:GetBoundingBox()
+		local corners={
+			cf*CFrame.new(size.X/2,size.Y/2,size.Z/2), cf*CFrame.new(-size.X/2,size.Y/2,size.Z/2),
+			cf*CFrame.new(size.X/2,size.Y/2,-size.Z/2), cf*CFrame.new(-size.X/2,size.Y/2,-size.Z/2),
+			cf*CFrame.new(size.X/2,-size.Y/2,size.Z/2), cf*CFrame.new(-size.X/2,-size.Y/2,size.Z/2),
+			cf*CFrame.new(size.X/2,-size.Y/2,-size.Z/2), cf*CFrame.new(-size.X/2,-size.Y/2,-size.Z/2),
+		}
+		local minX,minY,maxX,maxY=math.huge,math.huge,-math.huge,-math.huge
+		local anyOnScreen=false
+		for _,c in ipairs(corners) do
+			local sp,on=cam:WorldToViewportPoint(c.Position)
+			if on then anyOnScreen=true end
+			minX=math.min(minX,sp.X); minY=math.min(minY,sp.Y)
+			maxX=math.max(maxX,sp.X); maxY=math.max(maxY,sp.Y)
+		end
+		if anyOnScreen then
+			thBoxFrame.Position=UDim2.fromOffset(minX,minY)
+			thBoxFrame.Size=UDim2.fromOffset(maxX-minX,maxY-minY)
+			thBoxFrame.Visible=true
+			if hpOn then
+				thHpBarBg.Position=UDim2.fromOffset(minX,minY-9)
+				thHpBarBg.Size=UDim2.fromOffset(maxX-minX,5)
+				thHpBarBg.Visible=true
+			else
+				thHpBarBg.Visible=false
+			end
+		else
+			thBoxFrame.Visible=false; thHpBarBg.Visible=false
+		end
+	else
+		thBoxFrame.Visible=false
+		if not boxOn then thHpBarBg.Visible=false end
+	end
+
+	-- HP bar can show even without the box, anchored above the head instead
+	if hpOn and not boxOn then
+		local cam=workspace.CurrentCamera
+		local head=char:FindFirstChild("Head")
+		if head then
+			local sp,on=cam:WorldToViewportPoint(head.Position+Vector3.new(0,1.2,0))
+			if on then
+				thHpBarBg.Position=UDim2.fromOffset(sp.X-30,sp.Y)
+				thHpBarBg.Size=UDim2.fromOffset(60,5)
+				thHpBarBg.Visible=true
+			else
+				thHpBarBg.Visible=false
+			end
+		end
+	end
+
+	if hpOn then
+		local hum=char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.MaxHealth>0 then
+			local pct=math.clamp(hum.Health/hum.MaxHealth,0,1)
+			thHpBarFill.Size=UDim2.new(pct,0,1,0)
+			thHpBarFill.BackgroundColor3=Color3.fromRGB(math.floor(255*(1-pct)),math.floor(255*pct),60)
+		end
+	end
+end
+
+-- Returns best part, its owning char, whether that char is an NPC, and the ranking metric
+-- used (screen-distance normally, or world-distance when that side's Closest mode is on).
 local function aimGetBestTarget()
-	local best=nil; local bestDist=math.huge
+	local best=nil; local bestChar=nil; local bestIsNPC=nil; local bestRank=math.huge
 	if AIMBOT_NPC_ON then
 		for char in pairs(KnownNPCs) do
 			if char and char.Parent then
 				local part=aimGetPart(char,AIMBOT_NPC_PART)
 				if part then
-					local sd=aimScreenDist(part)
-					if sd and sd<bestDist then
-						if (not AIMBOT_NPC_WALL_CHECK) or aimHasLineOfSight(char,part) then
-							best=part; bestDist=sd
+					local sd=aimScreenDist(part) -- still required: must be inside the FOV circle
+					if sd then
+						local rank = AIMBOT_NPC_CLOSEST and getDist(char) or sd
+						if rank<bestRank then
+							if (not AIMBOT_NPC_WALL_CHECK) or aimHasLineOfSight(char,part) then
+								best=part; bestChar=char; bestIsNPC=true; bestRank=rank
+							end
 						end
 					end
 				end
@@ -699,9 +853,12 @@ local function aimGetBestTarget()
 					local part=aimGetPart(plr.Character,AIMBOT_PLAYER_PART)
 					if part then
 						local sd=aimScreenDist(part)
-						if sd and sd<bestDist then
-							if (not AIMBOT_PLAYER_WALL_CHECK) or aimHasLineOfSight(plr.Character,part) then
-								best=part; bestDist=sd
+						if sd then
+							local rank = AIMBOT_PLAYER_CLOSEST and getDist(plr.Character) or sd
+							if rank<bestRank then
+								if (not AIMBOT_PLAYER_WALL_CHECK) or aimHasLineOfSight(plr.Character,part) then
+									best=part; bestChar=plr.Character; bestIsNPC=false; bestRank=rank
+								end
 							end
 						end
 					end
@@ -709,26 +866,61 @@ local function aimGetBestTarget()
 			end
 		end
 	end
-	return best
+	return best,bestChar,bestIsNPC
+end
+
+local function aimCharIsDead(char)
+	if not char or not char.Parent then return true end
+	local hum=char:FindFirstChildOfClass("Humanoid")
+	return (not hum) or hum.Health<=0
 end
 
 local function aimLoop(dt)
 	local active=AIMBOT_NPC_ON or AIMBOT_PLAYER_ON
 	aimFovCircle.Visible=AIMBOT_SHOW_FOV and active
 
-	if not active then return end
-	local target=aimGetBestTarget()
+	if not active then
+		thClear(); aimCurrentTarget=nil; aimCurrentChar=nil
+		return
+	end
+
+	-- Remove-on-death: if the char we were locked onto just died, drop it immediately
+	-- so the search below picks a fresh live target instead of holding a corpse.
+	if aimCurrentChar then
+		local wasNPC = KnownNPCs[aimCurrentChar]~=nil
+		local removeOnDeath = wasNPC and AIMBOT_NPC_REMOVE_ON_DEATH or AIMBOT_PLAYER_REMOVE_ON_DEATH
+		if removeOnDeath and aimCharIsDead(aimCurrentChar) then
+			aimCurrentTarget=nil; aimCurrentChar=nil
+		end
+	end
+
+	local target,targetChar,targetIsNPC=aimGetBestTarget()
 	local hasTarget=target~=nil
+	aimCurrentTarget=target; aimCurrentChar=targetChar
 	local col=hasTarget and AIM_COL_GREEN or AIM_COL_GRAY
 	aimFovStroke.Color=col
+
+	if hasTarget then
+		thUpdate(targetChar,targetIsNPC)
+	else
+		thClear()
+	end
+
 	if hasTarget then
 		local cam=workspace.CurrentCamera
-		local targetCF=CFrame.lookAt(cam.CFrame.Position,target.Position)
+		-- tiny per-frame jitter on the aim point (sub-pixel scale) so the camera path
+		-- isn't a mathematically perfect curve every single frame
+		local jitterPos=target.Position+Vector3.new(
+			(math.random()-0.5)*0.03,(math.random()-0.5)*0.03,(math.random()-0.5)*0.03)
+		local targetCF=CFrame.lookAt(cam.CFrame.Position,jitterPos)
 		if AIMBOT_SMOOTH then
-			local alpha=math.clamp(AIMBOT_SMOOTH_SPEED*dt*60,0.02,0.98)
+			-- vary the lerp speed slightly frame to frame instead of a fixed constant
+			local speedJitter=AIMBOT_SMOOTH_SPEED*(0.92+math.random()*0.16)
+			local alpha=math.clamp(speedJitter*dt*60,0.02,0.98)
 			cam.CFrame=cam.CFrame:Lerp(targetCF,alpha)
 		else
-			cam.CFrame=targetCF
+			-- even "instant" mode eases very slightly rather than a hard snap every frame
+			cam.CFrame=cam.CFrame:Lerp(targetCF,0.9+math.random()*0.08)
 		end
 	end
 end
@@ -1020,6 +1212,14 @@ local function buildUI()
 		Callback=function(v) AIMBOT_NPC_PART=v end })
 	P_Aim:Toggle({ Title="Wall check", Desc="Never lock through walls, raycast line-of-sight", Value=true,
 		Callback=function(v) AIMBOT_NPC_WALL_CHECK=v end })
+	P_Aim:Toggle({ Title="Closest", Desc="Target whoever is physically closest to you instead of closest to your crosshair", Value=true,
+		Callback=function(v) AIMBOT_NPC_CLOSEST=v end })
+	P_Aim:Toggle({ Title="Remove on death", Desc="Drop the lock the instant the target dies", Value=true,
+		Callback=function(v) AIMBOT_NPC_REMOVE_ON_DEATH=v end })
+	P_Aim:Toggle({ Title="Target box", Value=true, Callback=function(v) AIMBOT_NPC_TH_BOX=v end })
+	P_Aim:Toggle({ Title="Target highlight", Desc="Faint blue fill over the whole target", Value=true,
+		Callback=function(v) AIMBOT_NPC_TH_HIGHLIGHT=v end })
+	P_Aim:Toggle({ Title="Target HP bar", Value=true, Callback=function(v) AIMBOT_NPC_TH_HP=v end })
 	P_Aim:Divider()
 
 	P_Aim:Section("Player Aimbot")
@@ -1032,6 +1232,14 @@ local function buildUI()
 		Callback=function(v) AIMBOT_PLAYER_FRIEND_CHECK=v end })
 	P_Aim:Toggle({ Title="Wall check", Desc="Never lock through walls, raycast line-of-sight", Value=true,
 		Callback=function(v) AIMBOT_PLAYER_WALL_CHECK=v end })
+	P_Aim:Toggle({ Title="Closest", Desc="Target whoever is physically closest to you instead of closest to your crosshair", Value=false,
+		Callback=function(v) AIMBOT_PLAYER_CLOSEST=v end })
+	P_Aim:Toggle({ Title="Remove on death", Desc="Drop the lock the instant the target dies", Value=true,
+		Callback=function(v) AIMBOT_PLAYER_REMOVE_ON_DEATH=v end })
+	P_Aim:Toggle({ Title="Target box", Value=false, Callback=function(v) AIMBOT_PLAYER_TH_BOX=v end })
+	P_Aim:Toggle({ Title="Target highlight", Desc="Faint blue fill over the whole target", Value=false,
+		Callback=function(v) AIMBOT_PLAYER_TH_HIGHLIGHT=v end })
+	P_Aim:Toggle({ Title="Target HP bar", Value=false, Callback=function(v) AIMBOT_PLAYER_TH_HP=v end })
 	P_Aim:Divider()
 
 	P_Aim:Section("FOV")
